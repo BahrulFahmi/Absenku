@@ -1,0 +1,117 @@
+import { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import { store } from '../../lib/store.js';
+import * as api from '../../lib/api.js';
+import { loc } from '../../lib/domain.js';
+import { Badge, Empty, FormError, Icon, useStore, useSubmit, useUI } from '../../components/ui.jsx';
+
+const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || '#456f3a';
+
+const DEFAULT = { lat: -5.147665, lng: 119.432732, radius: 100 };
+
+function LocationForm({ id }) {
+  const { close, toast } = useUI();
+  const l = id ? loc(id) : null;
+  const [v, setV] = useState({ lat: String(l?.lat ?? DEFAULT.lat), lng: String(l?.lng ?? DEFAULT.lng), radius: String(l?.radius ?? store.db.settings.defaultRadius ?? DEFAULT.radius) });
+  const [gpsMsg, setGpsMsg] = useState('');
+  const mapEl = useRef(null);
+  const mapRef = useRef(null);
+  const { onSubmit, error } = useSubmit((d, fd) => { api.saveLocation(d, fd, id); close(); toast(id ? 'Lokasi diperbarui.' : 'Lokasi ditambahkan.'); });
+
+  // Peta Leaflet: klik peta untuk memindahkan titik; lingkaran = radius absensi.
+  useEffect(() => {
+    if (!mapEl.current) return undefined;
+    const lat = parseFloat(v.lat), lng = parseFloat(v.lng);
+    const m = L.map(mapEl.current, { scrollWheelZoom: false }).setView([lat, lng], 17);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m);
+    const circle = L.circle([lat, lng], { radius: parseInt(v.radius, 10) || 100, color: cssVar('--primary'), weight: 1.5, fillOpacity: 0.12 }).addTo(m);
+    const dot = L.circleMarker([lat, lng], { radius: 6, color: '#fff', weight: 2, fillColor: cssVar('--side'), fillOpacity: 1 }).addTo(m);
+    m.on('click', (ev) => setV((o) => ({ ...o, lat: ev.latlng.lat.toFixed(6), lng: ev.latlng.lng.toFixed(6) })));
+    mapRef.current = { m, circle, dot };
+    setTimeout(() => m.invalidateSize(), 120);
+    return () => { m.remove(); mapRef.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const M = mapRef.current;
+    if (!M) return;
+    const lat = parseFloat(v.lat), lng = parseFloat(v.lng), r = parseInt(v.radius, 10);
+    if (isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      M.circle.setLatLng([lat, lng]); M.dot.setLatLng([lat, lng]);
+      if (!M.m.getBounds().contains([lat, lng])) M.m.panTo([lat, lng]);
+    }
+    if (r > 0) M.circle.setRadius(r);
+  }, [v]);
+
+  const useMine = () => {
+    setGpsMsg('Mengambil lokasi…');
+    api.getPosition('gps').then(
+      (p) => { setV((o) => ({ ...o, lat: p.lat.toFixed(6), lng: p.lng.toFixed(6) })); setGpsMsg(`Akurasi ± ${p.accuracy} m`); },
+      (err) => setGpsMsg(err.message),
+    );
+  };
+  const ch = (k) => (ev) => setV({ ...v, [k]: ev.target.value });
+  return (
+    <form onSubmit={onSubmit} noValidate>
+      <div className="grid2">
+        <label className="field"><span>Nama lokasi *</span><input name="name" defaultValue={l?.name} /></label>
+        <label className="field"><span>Alamat / deskripsi</span><input name="address" defaultValue={l?.address} /></label>
+      </div>
+      <div id="loc-map" ref={mapEl} aria-label="Peta lokasi: klik untuk menentukan titik" />
+      <div className="grid3">
+        <label className="field"><span>Latitude *</span><input name="lat" value={v.lat} onChange={ch('lat')} inputMode="decimal" /></label>
+        <label className="field"><span>Longitude *</span><input name="lng" value={v.lng} onChange={ch('lng')} inputMode="decimal" /></label>
+        <label className="field"><span>Radius (meter) *</span><input name="radius" type="number" min="10" max="5000" value={v.radius} onChange={ch('radius')} /></label>
+      </div>
+      <div className="row gap" style={{ marginBottom: 12 }}>
+        <button type="button" className="btn btn-sm" onClick={useMine}><Icon n="target" />Gunakan lokasi saya</button>
+        <span className="muted small">{gpsMsg || 'Klik peta untuk memindahkan titik.'}</span>
+      </div>
+      <div className="field"><span>Karyawan yang diizinkan</span>
+        <div className="checks">
+          {store.db.employees.filter((e) => e.active).map((e) => (
+            <label key={e.id} className="check"><input type="checkbox" name="empIds" value={e.id} defaultChecked={l ? e.locationIds.includes(l.id) : false} /> {e.name}</label>
+          ))}
+        </div>
+      </div>
+      <label className="check" style={{ marginBottom: 12 }}><input type="checkbox" name="active" defaultChecked={l ? l.active : true} /> Lokasi aktif</label>
+      <FormError msg={error} />
+      <div className="form-actions"><button type="button" className="btn" onClick={close}>Batal</button><button className="btn btn-primary">Simpan lokasi</button></div>
+    </form>
+  );
+}
+
+export default function Lokasi() {
+  const db = useStore();
+  const { open, toast } = useUI();
+  return (
+    <>
+      <div className="row gap" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
+        <span className="muted small">Karyawan hanya dapat absen bila berada di dalam radius lokasi aktif yang ditugaskan.</span>
+        <button className="btn btn-primary" onClick={() => open('Tambah lokasi absensi', <LocationForm />, { wide: true })}><Icon n="plus" />Tambah lokasi</button>
+      </div>
+      {db.locations.length ? (
+        <div className="table-wrap">
+          <table className="t">
+            <thead><tr><th>Lokasi</th><th>Koordinat</th><th className="num">Radius</th><th className="num">Karyawan</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {db.locations.map((l) => (
+                <tr key={l.id}>
+                  <td><strong>{l.name}</strong><span className="sub">{l.address}</span></td>
+                  <td><a href={`https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.lng}#map=17/${l.lat}/${l.lng}`} target="_blank" rel="noopener noreferrer">{l.lat}, {l.lng}</a></td>
+                  <td className="num">{l.radius} m</td>
+                  <td className="num">{db.employees.filter((e) => e.active && e.locationIds.includes(l.id)).length}</td>
+                  <td><Badge s={l.active ? 'Aktif' : 'Nonaktif'} /></td>
+                  <td><div className="acts">
+                    <button className="btn btn-sm" onClick={() => open('Ubah lokasi absensi', <LocationForm id={l.id} />, { wide: true })}>Ubah</button>
+                    <button className="btn btn-sm btn-ghost" onClick={() => { api.toggleLocation(l.id); toast(l.active ? 'Lokasi diaktifkan.' : 'Lokasi dinonaktifkan.'); }}>{l.active ? 'Nonaktifkan' : 'Aktifkan'}</button>
+                  </div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <div className="card"><Empty title="Belum ada lokasi absensi." /></div>}
+    </>
+  );
+}
