@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as api from '../../lib/api.js';
 import { ymd, hm, hms, dDay, dur, fmtDist, monthRange, addDays, TZ, toMin, minNow, pad } from '../../lib/utils.js';
 import { shift, loc, locName, recOf, dayStatus, workDur, breakAllowed, durMin } from '../../lib/domain.js';
@@ -56,6 +56,15 @@ export default function Absen() {
   const [note, setNote] = useState('');
   const [month, setMonth] = useState(day.slice(0, 7));
   const [fStatus, setFStatus] = useState('');
+  const cardRef = useRef(null);
+  const snapOpen = !!kind && step !== 'idle';
+  // Kunci gulir halaman selama popup kamera terbuka
+  useEffect(() => {
+    if (!snapOpen) return undefined;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [snapOpen]);
 
   const submit = async (ph) => {
     if (busy) return; // cegah kirim ganda
@@ -70,6 +79,7 @@ export default function Absen() {
       setPhoto(null);
       setStep('idle');
       toast(`${label} berhasil.`);
+      setTimeout(() => cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
     } catch (err) {
       setResult({ ok: false, kind, msg: err.message, pos: p, near: err.near || null });
     } finally {
@@ -108,7 +118,7 @@ export default function Absen() {
   }
   const breakRun = !!(rec?.breakStart && !rec.breakEnd);
   const breakAct = (k) => { try { api.breakAction(k); toast(k === 'start' ? 'Istirahat dimulai. Tekan "Istirahat masuk" saat kembali.' : 'Istirahat selesai. Selamat bekerja lagi.'); } catch (err) { toast(err.message, 'bad'); } };
-  const Thumb = ({ g }) => (g?.photo ? <img className="thumb" src={g.photo} alt="Selfie" onClick={() => open('Foto selfie', <img className="selfie-big" src={g.photo} alt="Foto selfie absensi" />)} /> : null);
+  const Thumb = ({ g }) => (g?.photo ? <img className="thumb" src={g.photo} alt="Foto absen" onClick={() => open('Foto absen', <img className="selfie-big" src={g.photo} alt="Foto absensi" />)} /> : null);
 
   return (
     <>
@@ -116,7 +126,7 @@ export default function Absen() {
         <div><h1 className="h1">Absen</h1><div className="muted small">{sh ? `Shift ${sh.name} · masuk ${sh.start} (toleransi ${sh.tolerance} mnt)${sh.breakStart ? ` · istirahat ${sh.breakStart}–${sh.breakEnd}` : ''} · pulang ${sh.end}` : 'Jadwal belum diatur'}</div></div>
       </div>
 
-      <section className="card today">
+      <section className="card today" ref={cardRef}>
         <div className="td-top">
           <span className="td-label">Absen hari ini</span>
           <span className={'td-pill ' + pill[1]}><Icon n={pill[2]} />{pill[0]}</span>
@@ -143,12 +153,12 @@ export default function Absen() {
 
         <div className="td-tiles">
           <div className="td-tile">
-            <span>Jam masuk</span>
-            <div className="row gap"><Thumb g={rec?.checkIn} /><div><strong>{rec ? hms(new Date(rec.checkIn.at)) : '--:--:--'}</strong>{rec && <small>{rec.checkIn.distance != null ? fmtDist(rec.checkIn.distance) + ' dari titik' : 'manual'}</small>}</div></div>
+            <div className="td-tile-h"><span>Jam masuk</span><Thumb g={rec?.checkIn} /></div>
+            <strong>{rec ? hms(new Date(rec.checkIn.at)) : '--:--:--'}</strong>{rec && <small>{rec.checkIn.distance != null ? fmtDist(rec.checkIn.distance) + ' dari titik' : 'manual'}</small>}
           </div>
           <div className="td-tile">
-            <span>Jam pulang</span>
-            <div className="row gap"><Thumb g={rec?.checkOut} /><div><strong>{rec?.checkOut ? hms(new Date(rec.checkOut.at)) : '--:--:--'}</strong>{rec?.checkOut && <small>{rec.checkOut.distance != null ? fmtDist(rec.checkOut.distance) + ' dari titik' : 'manual'}</small>}</div></div>
+            <div className="td-tile-h"><span>Jam pulang</span><Thumb g={rec?.checkOut} /></div>
+            <strong>{rec?.checkOut ? hms(new Date(rec.checkOut.at)) : '--:--:--'}</strong>{rec?.checkOut && <small>{rec.checkOut.distance != null ? fmtDist(rec.checkOut.distance) + ' dari titik' : 'manual'}</small>}
           </div>
         </div>
 
@@ -171,7 +181,7 @@ export default function Absen() {
         {kind && step === 'idle' && !breakRun && (
           <>
             <button className="btn btn-primary btn-lg btn-block td-go" onClick={start} disabled={busy}>
-              {busy ? 'Memproses…' : `${label}${S.selfieRequired ? ' (selfie)' : ''}`}
+              {busy ? 'Memproses…' : label}
             </button>
             <p className="td-hint">Absen hanya dalam radius {radius} m dari lokasi kantor. Jam dicatat dari server ({tzLabel}).</p>
             <details className="td-more">
@@ -195,24 +205,36 @@ export default function Absen() {
         {!kind && <div className="td-done"><Icon n="check" />Absensi hari ini lengkap. Sampai besok!</div>}
         {S.demoMode && <div className="demo-banner td-demo">Mode demo aktif: batas jam masuk tidak diterapkan dan lokasi/foto simulasi tersedia. Admin dapat mematikannya di Pengaturan.</div>}
 
-        {kind && step === 'camera' && (
-          <SelfieCamera name={e.name} label={label} demo={S.demoMode}
-            onCancel={() => setStep('idle')}
-            onCapture={(ph) => { setPhoto(ph); setStep('review'); }} />
-        )}
-
-        {kind && step === 'review' && photo && (
-          <div className="selfie">
-            <div className="selfie-frame"><img src={photo.data} alt="Pratinjau selfie" /></div>
-            <div className="form-actions" style={{ justifyContent: 'center' }}>
-              <button type="button" className="btn" disabled={busy} onClick={() => { setPhoto(null); setStep('camera'); }}>Ulangi foto</button>
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => submit(photo)}>{busy ? 'Mengambil lokasi…' : `Kirim ${label.toLowerCase()}`}</button>
-            </div>
-          </div>
-        )}
-        {result && <Result R={result} />}
+        {result && step === 'idle' && <Result R={result} />}
       </section>
 
+
+      {snapOpen && (
+        <div className="snap" role="dialog" aria-modal="true" aria-label={label}>
+          <div className="snap-head">
+            <button type="button" className="snap-x" onClick={() => { setStep('idle'); setPhoto(null); }} aria-label="Tutup"><Icon n="x" /></button>
+            <strong>{label}</strong>
+            <span className="snap-clock"><Clock /></span>
+          </div>
+          <div className="snap-body">
+            {step === 'camera' && (
+              <SelfieCamera name={e.name} label={label} demo={S.demoMode}
+                onCancel={() => setStep('idle')}
+                onCapture={(ph) => { setPhoto(ph); setResult(null); setStep('review'); }} />
+            )}
+            {step === 'review' && photo && (
+              <div className="selfie">
+                <div className="selfie-frame"><img src={photo.data} alt="Pratinjau foto absen" /></div>
+                {result && !result.ok && <Result R={result} />}
+                <div className="form-actions">
+                  <button type="button" className="btn" disabled={busy} onClick={() => { setPhoto(null); setResult(null); setStep('camera'); }}>Ulangi foto</button>
+                  <button type="button" className="btn btn-primary" disabled={busy} onClick={() => submit(photo)}>{busy ? 'Mengambil lokasi…' : `Kirim ${label.toLowerCase()}`}</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <section className="card">
         <div className="card-head"><h2>Lokasi absensi Anda</h2></div>

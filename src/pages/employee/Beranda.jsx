@@ -83,7 +83,7 @@ export default function Beranda() {
           {slip ? (
             <>
               <div className="muted small">Periode {monthName(slip.p.period)}</div>
-              <div style={{ fontSize: 26, fontWeight: 600, margin: '4px 0 6px' }}>{rp(slip.r.net)}</div>
+              <div className="money-big">{rp(slip.r.net)}</div>
               <div className="row gap" style={{ marginBottom: 12 }}><Badge s={slip.p.status} /><span className="muted small">Dibayar {dDate(slip.p.payDate)}</span></div>
               <button className="btn btn-sm" onClick={() => open('Slip gaji', <SlipModal p={slip.p} r={slip.r} />, { paper: true })}>Lihat slip</button>
             </>
