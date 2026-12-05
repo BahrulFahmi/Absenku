@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { store } from '../../lib/store.js';
 import * as api from '../../lib/api.js';
-import { ymd, dDate, rp, hm, monthRange, downloadCSV } from '../../lib/utils.js';
+import { ymd, dDate, dTime, rp, hm, monthRange, downloadCSV } from '../../lib/utils.js';
 import { emp, deptName, posName, shift, locName, empStats, recOf, EMP_STATUSES } from '../../lib/domain.js';
 import { can, ROLE_LABEL } from '../../lib/rbac.js';
 import { Badge, Empty, FormError, Icon, Pager, useStore, useSubmit, useUI } from '../../components/ui.jsx';
@@ -49,7 +49,7 @@ function EmployeeForm({ id }) {
       </div>
       <div className="field"><span>Lokasi absensi yang diizinkan *</span>
         <div className="checks">
-          {db.locations.map((l) => <label key={l.id} className="check"><input type="checkbox" name="locationIds" value={l.id} defaultChecked={e?.locationIds.includes(l.id)} /> {l.name}{!l.active && ' (nonaktif)'}</label>)}
+          {db.locations.map((l) => <label key={l.id} className="check"><input type="checkbox" name="locationIds" value={l.id} defaultChecked={e?.locationIds.includes(l.id)} /> {l.name}{!l.active && ' (nonaktif)'}{l.access?.mode === 'all' ? ' · otomatis semua' : l.access?.mode === 'dept' ? ' · otomatis per departemen' : ''}</label>)}
         </div>
       </div>
 
@@ -95,7 +95,7 @@ function PinCard({ name, email, pin, first }) {
     <div className="pin-card">
       <p>{first ? 'Akun dibuat untuk' : 'PIN baru untuk'} <strong>{name}</strong> ({email}).</p>
       <div className="pin-show" aria-label={`PIN ${pin.split('').join(' ')}`}>{pin}</div>
-      <p className="hint">Berikan PIN ini langsung kepada karyawan. PIN hanya ditampilkan sekali ini. Karyawan dapat menggantinya di menu Profil.</p>
+      <p className="hint">Berikan PIN ini langsung kepada karyawan. PIN hanya ditampilkan sekali ini. Jika karyawan lupa, reset lagi dari menu ini.</p>
       <div className="form-actions">
         <button type="button" className="btn" onClick={copy}>Salin PIN</button>
         <button type="button" className="btn btn-primary" onClick={close}>Selesai</button>
@@ -131,6 +131,20 @@ function EmployeeDetail({ id }) {
         <div className="stat"><div className="k">Terlambat</div><div className="v">{st.late}</div></div>
         <div className="stat"><div className="k">Tidak hadir</div><div className="v">{st.absent}</div></div>
       </div>
+      <h4 className="form-sec">Perangkat login</h4>
+      {u?.devices?.length ? u.devices.map((d, i) => {
+        const shared = api.deviceSharedWith(d.id, u.id);
+        return (
+          <div key={d.id} className="list-item dev-item">
+            <div>
+              <div className="strong">{d.label}{i === 0 && <span className="badge neutral" style={{ marginLeft: 8 }}>terakhir</span>}</div>
+              <div className="muted small">Pertama {dTime(d.first)} · terakhir {dTime(d.last)} · {d.count}× dipakai</div>
+              {shared.length > 0 && <span className="dev-warn">Juga dipakai {shared.join(', ')}</span>}
+            </div>
+          </div>
+        );
+      }) : <p className="muted small">Belum ada catatan perangkat. Tercatat otomatis saat karyawan login atau absen.</p>}
+      {u?.devices?.length > 1 && <p className="hint">Lebih dari satu perangkat bisa wajar (ganti HP), tapi periksa bila bergantian setiap hari.</p>}
       <h4 className="form-sec">Absensi terakhir</h4>
       {recent.length ? recent.map((a) => (
         <div key={a.id} className="list-item"><span>{dDate(a.date)} · {hm(a.checkIn.at)}–{a.checkOut ? hm(a.checkOut.at) : '—'}</span><Badge s={a.status} /></div>

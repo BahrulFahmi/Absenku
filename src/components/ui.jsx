@@ -136,7 +136,7 @@ export function UIProvider({ children }) {
     setToasts((t) => [...t, { id, msg, kind }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3600);
   }, []);
-  const confirm = useCallback((title, msg, yes, fn, danger = false) => open(title, <ConfirmBody msg={msg} yes={yes} fn={fn} danger={danger} />), [open]);
+  const confirm = useCallback((title, msg, yes, fn, danger = false) => open(title, <ConfirmBody msg={msg} yes={yes} fn={fn} danger={danger} />, { center: true }), [open]);
 
   useEffect(() => {
     if (!modal) return undefined;
@@ -152,8 +152,8 @@ export function UIProvider({ children }) {
     <UICtx.Provider value={{ open, close, toast, confirm }}>
       {children}
       {modal && (
-        <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-          <div ref={boxRef} className={'modal' + (modal.wide ? ' wide' : '') + (modal.paper ? ' paper' : '')} role="dialog" aria-modal="true" aria-label={modal.title}>
+        <div className={'modal-back' + (modal.center ? ' center' : '')} onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+          <div ref={boxRef} className={'modal' + (modal.wide ? ' wide' : '') + (modal.paper ? ' paper' : '') + (modal.center ? ' confirm' : '')} role="dialog" aria-modal="true" aria-label={modal.title}>
             <div className="modal-head">
               <h3>{modal.title}</h3>
               <button className="icon-btn" onClick={close} aria-label="Tutup"><Icon n="x" /></button>

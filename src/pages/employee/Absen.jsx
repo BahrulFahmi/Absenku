@@ -6,6 +6,41 @@ import { myEmp } from '../../lib/rbac.js';
 import { Badge, Clock, Empty, Icon, useStore, useUI } from '../../components/ui.jsx';
 import { RequestForm } from '../../components/shared.jsx';
 import { SelfieCamera } from '../../components/Selfie.jsx';
+import { accessState, requestAll, releaseCamera, watchGeo, stopGeo } from '../../lib/perm.js';
+
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const PERM_KEY = 'absenku_perm_v1';
+
+// Kartu izin: minta kamera + lokasi sekali saja, lalu hilang bila sudah diizinkan.
+function PermCard() {
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const check = () => accessState().then((a) => {
+    if (a.state === 'granted') localStorage.setItem(PERM_KEY, '1');
+    setSt(a.state === 'prompt' && a.camera === 'unknown' && localStorage.getItem(PERM_KEY) ? 'granted' : a.state);
+  });
+  useEffect(() => { check(); }, []);
+  if (!st || st === 'granted') return null;
+  const ask = async () => {
+    setBusy(true);
+    const r = await requestAll();
+    if (r.camera && r.geo) localStorage.setItem(PERM_KEY, '1');
+    setBusy(false);
+    if (r.camera && r.geo) setSt('granted'); else check().then(() => setSt((x) => (x === 'granted' ? x : 'denied')));
+  };
+  return (
+    <div className={'perm-card' + (st === 'denied' ? ' bad' : '')}>
+      <Icon n="shield" />
+      <div>
+        <strong>{st === 'denied' ? 'Izin kamera atau lokasi diblokir' : 'Izinkan kamera & lokasi sekali saja'}</strong>
+        {st === 'denied'
+          ? <p>{IOS ? 'Buka Pengaturan › Safari › Kamera dan Lokasi, pilih Izinkan. Lalu muat ulang halaman ini.' : 'Ketuk ikon gembok di samping alamat situs › Izin › aktifkan Kamera dan Lokasi. Lalu muat ulang halaman ini.'}</p>
+          : <p>Saat browser bertanya, pilih <b>Izinkan</b>{IOS ? '' : ' (bukan “Hanya kali ini”)'} agar tidak ditanya lagi setiap absen.{IOS ? ' Di iPhone, atur juga Pengaturan › Safari › Kamera dan Lokasi ke Izinkan.' : ''}</p>}
+        {st !== 'denied' && <button type="button" className="btn btn-sm btn-primary" onClick={ask} disabled={busy}>{busy ? 'Menunggu izin…' : 'Izinkan sekarang'}</button>}
+      </div>
+    </div>
+  );
+}
 
 const STATUS_OPTS = ['Hadir', 'Terlambat', 'Izin', 'Sakit', 'Cuti', 'Tidak Hadir', 'Belum Absen'];
 const KV = ({ k, v }) => <><dt>{k}</dt><dd>{v}</dd></>;
@@ -65,6 +100,12 @@ export default function Absen() {
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = prev; };
   }, [snapOpen]);
+  // Selama popup terbuka: kamera dipakai ulang & lokasi diambil di latar. Ditutup = semua dilepas.
+  useEffect(() => {
+    if (!snapOpen) return undefined;
+    if (src === 'gps') watchGeo();
+    return () => { releaseCamera(); stopGeo(); };
+  }, [snapOpen, src]);
 
   const submit = async (ph) => {
     if (busy) return; // cegah kirim ganda
@@ -180,6 +221,7 @@ export default function Absen() {
 
         {kind && step === 'idle' && !breakRun && (
           <>
+            {src === 'gps' && <PermCard />}
             <button className="btn btn-primary btn-lg btn-block td-go" onClick={start} disabled={busy}>
               {busy ? 'Memproses…' : label}
             </button>
@@ -198,7 +240,7 @@ export default function Absen() {
                   <input value={note} onChange={(ev) => setNote(ev.target.value)} maxLength={200} placeholder="mis. kunjungan klien" />
                 </label>
               </div>
-              <p className="privacy"><Icon n="shield" />Kamera dan lokasi hanya diakses saat kamu menekan tombol absen. Foto dan koordinat disimpan sebagai bukti kehadiran, tanpa pelacakan terus-menerus.</p>
+              <p className="privacy"><Icon n="shield" />Kamera dan lokasi hanya aktif selama layar absen terbuka. Foto dan koordinat disimpan sebagai bukti kehadiran, tanpa pelacakan terus-menerus.</p>
             </details>
           </>
         )}

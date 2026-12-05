@@ -107,6 +107,9 @@ export default function Dashboard() {
     .flatMap((a) => [{ a, k: 'Check-in', at: a.checkIn.at }, ...(a.checkOut ? [{ a, k: 'Check-out', at: a.checkOut.at }] : [])])
     .sort((x, y) => y.at.localeCompare(x.at)).slice(0, 8);
 
+  const since = new Date(Date.now() - 7 * 864e5).toISOString();
+  const devWarn = can('audit.view') ? db.audit.filter((a) => a.warn?.length && a.at >= since).slice(0, 5) : [];
+
   const tiles = [
     ['Karyawan', emps.length, F.status === 'inactive' ? 'nonaktif' : 'aktif'],
     ['Hadir tepat waktu', c.hadir, `${emps.length ? Math.round(((c.hadir + c.terlambat) / emps.length) * 100) : 0}% kehadiran`],
@@ -144,12 +147,23 @@ export default function Dashboard() {
           {reqSum.map(([s, n]) => <div key={s} className="list-item" style={{ padding: '6px 0' }}><Badge s={s} /><strong>{n}</strong></div>)}
         </section>
       </div>
+      {devWarn.length > 0 && (
+        <section className="card">
+          <div className="card-head"><h2>Peringatan perangkat · 7 hari</h2><a className="btn btn-sm btn-ghost" href="#/a/audit">Audit log</a></div>
+          <p className="muted small" style={{ marginTop: 0 }}>Akun dipakai dari perangkat baru, atau satu perangkat dipakai beberapa akun. Periksa kemungkinan titip absen.</p>
+          {devWarn.map((a) => (
+            <div key={a.id} className="list-item dev-item">
+              <div><div className="strong">{a.object.replace(/^(Akun|Absensi) /, '')} · {a.action}</div><div className="muted small">{dTime(a.at)} · {a.device?.label}</div>{a.warn.map((w) => <span key={w} className="dev-warn">{w}</span>)}</div>
+            </div>
+          ))}
+        </section>
+      )}
       <section className="card">
         <div className="card-head"><h2>Aktivitas absensi terbaru</h2><a className="btn btn-sm btn-ghost" href="#/a/absensi">Lihat semua</a></div>
         {activity.length ? (
           <div className="table-wrap">
             <table className="t">
-              <thead><tr><th>Jam</th><th>Karyawan</th><th>Aktivitas</th><th>Lokasi</th><th>Status</th></tr></thead>
+              <thead><tr><th>Jam</th><th>Karyawan</th><th>Aktivitas</th><th>Lokasi</th><th>Perangkat</th><th>Status</th></tr></thead>
               <tbody>
                 {activity.map(({ a, k, at }) => (
                   <tr key={a.id + k}>
@@ -157,6 +171,7 @@ export default function Dashboard() {
                     <td>{empName(a.employeeId)}<span className="sub">{deptName(db.employees.find((e) => e.id === a.employeeId)?.deptId)}</span></td>
                     <td>{k}</td>
                     <td>{locName(a.checkIn.locationId)}</td>
+                    <td className="small">{(k === 'Check-in' ? a.checkIn : a.checkOut)?.deviceId ? (k === 'Check-in' ? a.checkIn : a.checkOut).device : '—'}{(k === 'Check-in' ? a.checkIn : a.checkOut)?.deviceWarn?.length > 0 && <span className="dev-warn">Cek perangkat</span>}</td>
                     <td><Badge s={a.status} /></td>
                   </tr>
                 ))}

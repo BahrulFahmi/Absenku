@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { hms, dLong, TZ, initials } from '../lib/utils.js';
 import { Icon } from './ui.jsx';
+import { getCamera } from '../lib/perm.js';
 
 const W = 300, H = 400; // potret 3:4, ±20–30 KB
 
@@ -41,24 +42,25 @@ export function SelfieCamera({ name, label, demo, onCapture, onCancel }) {
   const [err, setErr] = useState('');
   const [ready, setReady] = useState(false);
 
+  // Aliran kamera dipakai ulang (lib/perm.js) agar izin tidak diminta tiap kali; dilepas oleh halaman Absen.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (!navigator.mediaDevices?.getUserMedia) { setErr('Browser ini tidak mendukung akses kamera. Gunakan Chrome/Safari terbaru melalui HTTPS.'); return; }
       try {
-        const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 960 } }, audio: false });
-        if (cancelled) { s.getTracks().forEach((t) => t.stop()); return; }
+        const s = await getCamera();
+        if (cancelled) return;
         streamRef.current = s;
         videoRef.current.srcObject = s;
         await videoRef.current.play().catch(() => {});
         setReady(true);
       } catch (e) {
-        setErr(e.name === 'NotAllowedError' ? 'Izin kamera ditolak. Aktifkan izin kamera untuk situs ini di pengaturan browser, lalu coba lagi.'
-          : e.name === 'NotFoundError' || e.name === 'OverconstrainedError' ? 'Kamera depan tidak ditemukan di perangkat ini.'
-            : `Kamera tidak dapat dibuka (${e.name}).`);
+        setErr(e.name === 'NotSupportedError' ? 'Browser ini tidak mendukung akses kamera. Gunakan Chrome/Safari terbaru melalui HTTPS.'
+          : e.name === 'NotAllowedError' ? 'Izin kamera ditolak. Aktifkan izin kamera untuk situs ini di pengaturan browser, lalu coba lagi.'
+            : e.name === 'NotFoundError' || e.name === 'OverconstrainedError' ? 'Kamera depan tidak ditemukan di perangkat ini.'
+              : `Kamera tidak dapat dibuka (${e.name}).`);
       }
     })();
-    return () => { cancelled = true; streamRef.current?.getTracks().forEach((t) => t.stop()); };
+    return () => { cancelled = true; };
   }, []);
 
   const snap = () => {
@@ -77,7 +79,6 @@ export function SelfieCamera({ name, label, demo, onCapture, onCancel }) {
     ctx.drawImage(v, sx, sy, sw, sh, 0, 0, W, H);
     ctx.restore();
     stamp(ctx, name, label);
-    streamRef.current?.getTracks().forEach((t) => t.stop());
     onCapture({ data: c.toDataURL('image/jpeg', 0.7), simulated: false });
   };
 

@@ -22,7 +22,7 @@ function Geo({ g, label }) {
       <dt>Lokasi</dt><dd>{locName(g.locationId)}</dd>
       <dt>Jarak</dt><dd>{g.distance != null ? fmtDist(g.distance) : '—'}</dd>
       <dt>Geofence</dt><dd>{g.valid == null ? '—' : <Badge s={g.valid ? 'Di dalam radius' : 'Di luar radius'} />} {g.simulated && <span className="badge neutral">simulasi</span>}</dd>
-      {g.device && <><dt>Perangkat</dt><dd className="small muted">{g.device}</dd></>}
+      {g.device && <><dt>Perangkat</dt><dd className="small">{g.device}{g.deviceWarn?.length > 0 && g.deviceWarn.map((w) => <span key={w} className="dev-warn">{w}</span>)}</dd></>}
     </dl>
     </div>
   );

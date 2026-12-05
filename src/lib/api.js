@@ -11,6 +11,8 @@ import {
 } from './domain.js';
 import { me, myEmp, can, guard, canDecide, actorName, ROLES } from './rbac.js';
 import { queueWA, normalizePhone, WA_TEMPLATES, WA_EVENTS } from './wa.js';
+import { recentFix } from './perm.js';
+import { deviceInfo } from './device.js';
 
 const db = () => store.db;
 const nowIso = () => new Date().toISOString();
@@ -55,6 +57,29 @@ function findUserByLogin(id) {
   return db().users.find((u) => (u.email || '').toLowerCase() === id);
 }
 
+// Catat perangkat yang dipakai akun; tandai perangkat baru & perangkat yang juga dipakai akun lain (titip akun).
+const userName = (x) => (x.employeeId && emp(x.employeeId)?.name) || x.username || x.email || 'akun lain';
+function trackDevice(u) {
+  const d = deviceInfo();
+  const at = nowIso();
+  u.devices = u.devices || [];
+  const known = u.devices.find((x) => x.id === d.id);
+  const isNew = u.devices.length > 0 && !known;
+  const others = db().users.filter((x) => x.id !== u.id && (x.devices || []).some((v) => v.id === d.id));
+  if (known) Object.assign(known, { label: d.label, last: at, count: (known.count || 0) + 1 });
+  else u.devices.unshift({ id: d.id, label: d.label, first: at, last: at, count: 1 });
+  u.devices.sort((a, b) => b.last.localeCompare(a.last));
+  if (u.devices.length > 10) u.devices.length = 10;
+  const warn = [];
+  if (isNew) warn.push('Perangkat baru untuk akun ini');
+  if (others.length) warn.push('Perangkat yang sama dipakai ' + others.map(userName).join(', '));
+  return { device: { id: d.id, label: d.label }, warn };
+}
+/** Akun lain yang pernah login dari perangkat ini (untuk tampilan admin). */
+export function deviceSharedWith(deviceId, exceptUserId) {
+  return db().users.filter((x) => x.id !== exceptUserId && (x.devices || []).some((v) => v.id === deviceId)).map(userName);
+}
+
 const lock = { n: 0, until: 0 }; // rate limiting login sederhana
 export function login(identifier, secret, method = 'password') {
   if (lock.until > Date.now()) fail(`Terlalu banyak percobaan gagal. Coba lagi dalam ${Math.ceil((lock.until - Date.now()) / 1000)} detik.`);
@@ -72,8 +97,9 @@ export function login(identifier, secret, method = 'password') {
   const e = u.employeeId && emp(u.employeeId);
   if (u.active === false || (e && !e.active)) fail('Akun Anda nonaktif. Hubungi admin.');
   lock.n = 0;
-  store.session = { userId: u.id, last: Date.now() };
-  audit('Login', `Akun ${accountEmail(u)}`, method === 'pin' ? 'Login dengan PIN' : 'Login dengan kata sandi');
+  const dv = trackDevice(u);
+  store.session = { userId: u.id, last: Date.now(), deviceId: dv.device.id };
+  audit('Login', `Akun ${accountEmail(u)}`, `${method === 'pin' ? 'Login dengan PIN' : 'Login dengan kata sandi'} · ${dv.device.label}${dv.warn.length ? ' · ' + dv.warn.join('; ') : ''}`, { device: dv.device, warn: dv.warn });
   save();
   setSession(store.session);
 }
@@ -102,7 +128,7 @@ export function resetPin(empId) {
   const pin = genPin();
   u.pin = pin;
   audit('Reset PIN', `Akun ${e.email}`, 'PIN baru dibuat oleh HR');
-  notify(e.id, 'PIN login Anda telah direset oleh HR. Minta PIN baru kepada HR, lalu ganti di menu Profil.');
+  notify(e.id, 'PIN login Anda telah direset oleh HR. Minta PIN baru kepada HR.');
   save();
   return pin;
 }
@@ -134,6 +160,8 @@ export function getPosition(src) {
     }
     return Promise.resolve({ lat: l.lat + 0.02, lng: l.lng + 0.015, accuracy: 15, simulated: true });
   }
+  const f = recentFix(30000); // lokasi yang sudah diambil saat kamera terbuka
+  if (f) return Promise.resolve(f);
   return new Promise((res, rej) => {
     if (!('geolocation' in navigator)) return rej(new Error('Browser tidak mendukung GPS/geolokasi.'));
     navigator.geolocation.getCurrentPosition(
@@ -143,7 +171,7 @@ export function getPosition(src) {
         2: 'Lokasi tidak dapat ditentukan. Pastikan GPS aktif dan coba di area terbuka.',
         3: 'Waktu pengambilan lokasi habis. Coba lagi.',
       }[err.code] || 'Gagal mengambil lokasi.')),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 },
     );
   });
 }
@@ -173,10 +201,11 @@ export function attend(kind, p, note = '', photo = null) {
   if (!locs.length) fail('Belum ada lokasi absensi aktif yang ditugaskan kepada Anda.');
   const near = locs.map((l) => ({ l, d: haversine(p.lat, p.lng, l.lat, l.lng) })).sort((a, b) => a.d - b.d)[0];
   const inside = near.d <= near.l.radius;
+  const dv = trackDevice(me());
   const geo = {
     at: t.toISOString(), lat: +p.lat.toFixed(6), lng: +p.lng.toFixed(6), accuracy: p.accuracy,
     locationId: near.l.id, distance: Math.round(near.d), valid: inside, simulated: !!p.simulated,
-    device: navigator.userAgent.slice(0, 140),
+    device: dv.device.label, deviceId: dv.device.id, deviceWarn: dv.warn,
     photo: photo ? photo.data : null, photoSimulated: !!photo?.simulated,
   };
   let rec = recOf(e.id, day);
@@ -195,7 +224,7 @@ export function attend(kind, p, note = '', photo = null) {
       status: late ? 'Terlambat' : 'Hadir', lateMin: late ? lm : 0, review: p.accuracy > S.accuracyLimit, corrected: false, note: note.trim(),
     };
     db().attendance.push(rec);
-    audit('Check-in', `Absensi ${e.name}`, `${hm(t)} di ${near.l.name} (${fmtDist(near.d)})`, { ref: rec.id });
+    audit('Check-in', `Absensi ${e.name}`, `${hm(t)} di ${near.l.name} (${fmtDist(near.d)}) · ${dv.device.label}${dv.warn.length ? ' · ' + dv.warn.join('; ') : ''}`, { ref: rec.id, device: dv.device, warn: dv.warn });
     queueWA('checkIn', e, { nama: e.name, jam: hm(t), lokasi: near.l.name, jarak: fmtDist(near.d), status: late ? `Terlambat ${lm} menit` : 'Tepat waktu' });
   } else {
     if (!rec) fail('Check-out hanya dapat dilakukan setelah check-in yang valid.');
@@ -207,7 +236,7 @@ export function attend(kind, p, note = '', photo = null) {
     rec.earlyMin = early > (sh.earlyTol || 0) ? early : 0;
     if (p.accuracy > S.accuracyLimit) rec.review = true;
     if (note.trim()) rec.note = (rec.note ? rec.note + ' | ' : '') + note.trim();
-    audit('Check-out', `Absensi ${e.name}`, `${hm(t)} di ${near.l.name} (${fmtDist(near.d)})`, { ref: rec.id });
+    audit('Check-out', `Absensi ${e.name}`, `${hm(t)} di ${near.l.name} (${fmtDist(near.d)}) · ${dv.device.label}${dv.warn.length ? ' · ' + dv.warn.join('; ') : ''}`, { ref: rec.id, device: dv.device, warn: dv.warn });
     queueWA('checkOut', e, { nama: e.name, jam: hm(t), lokasi: near.l.name, jarak: fmtDist(near.d), durasi: workDur(rec) });
   }
   save();
@@ -412,7 +441,7 @@ export function saveEmployee(d, fd, id) {
     nik: String(d.nik || '').trim(), name: String(d.name || '').trim(), email: String(d.email || '').trim().toLowerCase(),
     phone: String(d.phone || '').trim(), address: String(d.address || '').trim(), deptId: d.deptId, posId: d.posId,
     supervisorId: d.supervisorId || null, joinDate: d.joinDate, empStatus: d.empStatus, shiftId: d.shiftId,
-    locationIds: fd.getAll('locationIds'),
+    locationIds: [...new Set([...fd.getAll('locationIds'), ...db().locations.filter((l) => locRuleMatch(l, { deptId: d.deptId })).map((l) => l.id)])],
     base: salaryOk ? Number(d.base) : e?.base || 0,
     allowance: salaryOk ? Number(d.allowance || 0) : e?.allowance || 0,
     bank: salaryOk ? String(d.bank || '').trim() : e?.bank || '',
@@ -572,13 +601,23 @@ export function saveLocation(d, fd, id) {
     db().locations.push(l);
     audit('Tambah lokasi absensi', `Lokasi ${l.name}`, `${l.lat}, ${l.lng} · radius ${l.radius} m`);
   }
-  const allowed = new Set(fd.getAll('empIds'));
+  // Akses: semua karyawan, per departemen, atau pilih manual (dengan pencarian).
+  const mode = ['all', 'dept', 'pick'].includes(d.accessMode) ? d.accessMode : 'pick';
+  const depts = mode === 'dept' ? fd.getAll('depts').filter((x) => dept(x)) : [];
+  if (mode === 'dept' && !depts.length) fail('Pilih minimal satu departemen.');
+  l.access = { mode, depts };
+  const allowed = new Set(mode === 'pick' ? fd.getAll('empIds') : db().employees.filter((e) => locRuleMatch(l, e)).map((e) => e.id));
   db().employees.forEach((e) => {
     const has = e.locationIds.includes(l.id);
     if (allowed.has(e.id) && !has) e.locationIds.push(l.id);
     if (!allowed.has(e.id) && has) e.locationIds = e.locationIds.filter((x) => x !== l.id);
   });
   save();
+}
+/** Lokasi dengan aturan otomatis (semua / departemen) yang berlaku untuk karyawan ini. */
+export function locRuleMatch(l, e) {
+  const a = l.access;
+  return !!a && (a.mode === 'all' || (a.mode === 'dept' && a.depts.includes(e.deptId)));
 }
 export function toggleLocation(id) {
   guard('location.manage');

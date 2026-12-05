@@ -13,8 +13,6 @@ export default function Profil() {
   const u = me();
   const sh = shift(e.shiftId);
   const contact = useSubmit((d) => { api.updateProfile(d); toast('Informasi kontak disimpan.'); });
-  const pw = useSubmit((d, fd, form) => { api.changePassword(d.old, d.new1, d.new2); form.reset(); toast('Kata sandi berhasil diubah.'); });
-  const pinF = useSubmit((d, fd, form) => { api.changePin(d.old, d.new1, d.new2); form.reset(); toast('PIN berhasil diubah.'); });
   const prefs = u.prefs || { reminder: true, request: true, payslip: true, announce: true };
   return (
     <>
@@ -55,27 +53,8 @@ export default function Profil() {
 
       <div className="cols">
         <section className="card">
-          <div className="card-head"><h2>Ubah kata sandi</h2></div>
-          <form onSubmit={pw.onSubmit} noValidate>
-            <label className="field"><span>Kata sandi lama</span><input type="password" name="old" autoComplete="current-password" /></label>
-            <label className="field"><span>Kata sandi baru</span><input type="password" name="new1" autoComplete="new-password" /></label>
-            <label className="field"><span>Ulangi kata sandi baru</span><input type="password" name="new2" autoComplete="new-password" /></label>
-            <small className="hint">Minimal 8 karakter, mengandung huruf dan angka.</small>
-            <FormError msg={pw.error} />
-            <div className="form-actions"><button className="btn btn-primary">Ubah kata sandi</button></div>
-          </form>
-          <div className="sep" />
-          <h2 className="h2">Ubah PIN login</h2>
-          <form onSubmit={pinF.onSubmit} noValidate>
-            <div className="grid3">
-              <label className="field"><span>PIN lama</span><input type="password" name="old" inputMode="numeric" maxLength={6} className="pin-input" autoComplete="off" /></label>
-              <label className="field"><span>PIN baru</span><input type="password" name="new1" inputMode="numeric" maxLength={6} className="pin-input" autoComplete="off" /></label>
-              <label className="field"><span>Ulangi PIN</span><input type="password" name="new2" inputMode="numeric" maxLength={6} className="pin-input" autoComplete="off" /></label>
-            </div>
-            <small className="hint">6 angka. Hindari tanggal lahir, angka berurutan (123456) atau berulang (111111).</small>
-            <FormError msg={pinF.error} />
-            <div className="form-actions"><button className="btn btn-primary">Ubah PIN</button></div>
-          </form>
+          <div className="card-head"><h2>Keamanan akun</h2></div>
+          <p className="muted small" style={{ margin: 0 }}>Kata sandi dan PIN login diatur oleh admin/HR. Jika lupa atau salah, hubungi admin untuk reset.</p>
         </section>
         <section className="card">
           <div className="card-head"><h2>Pengaturan notifikasi</h2></div>

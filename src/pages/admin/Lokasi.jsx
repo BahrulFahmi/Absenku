@@ -1,13 +1,73 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import { store } from '../../lib/store.js';
 import * as api from '../../lib/api.js';
-import { loc } from '../../lib/domain.js';
+import { loc, deptName } from '../../lib/domain.js';
 import { Badge, Empty, FormError, Icon, useStore, useSubmit, useUI } from '../../components/ui.jsx';
 
 const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || '#456f3a';
 
 const DEFAULT = { lat: -5.147665, lng: 119.432732, radius: 100 };
+
+const MODES = [['all', 'Semua karyawan', 'Termasuk karyawan baru nanti'], ['dept', 'Per departemen', 'Ikut departemen yang dipilih'], ['pick', 'Pilih karyawan', 'Cari nama, ID, atau departemen']];
+
+// Siapa yang boleh absen di lokasi ini. Untuk ratusan karyawan cukup pilih "Semua" atau departemen.
+function AccessPicker({ l }) {
+  const emps = store.db.employees.filter((e) => e.active);
+  const init = l?.access?.mode || (l && emps.length && emps.every((e) => e.locationIds.includes(l.id)) ? 'all' : 'pick');
+  const [mode, setMode] = useState(init);
+  const [depts, setDepts] = useState(() => new Set(l?.access?.depts || []));
+  const [sel, setSel] = useState(() => new Set(l ? emps.filter((e) => e.locationIds.includes(l.id)).map((e) => e.id) : []));
+  const [q, setQ] = useState('');
+  const ql = q.trim().toLowerCase();
+  const hits = useMemo(() => emps.filter((e) => !ql || `${e.name} ${e.nik} ${deptName(e.deptId)}`.toLowerCase().includes(ql)), [ql, emps.length]);
+  const toggle = (set, setter, v) => { const n = new Set(set); if (n.has(v)) n.delete(v); else n.add(v); setter(n); };
+  const all = (on) => { const n = new Set(sel); hits.forEach((e) => (on ? n.add(e.id) : n.delete(e.id))); setSel(n); };
+  const deptCount = (id) => emps.filter((e) => e.deptId === id).length;
+  const total = mode === 'all' ? emps.length : mode === 'dept' ? emps.filter((e) => depts.has(e.deptId)).length : sel.size;
+  return (
+    <div className="field access">
+      <span>Karyawan yang diizinkan · <b>{total} orang</b></span>
+      <input type="hidden" name="accessMode" value={mode} />
+      <div className="seg" role="radiogroup" aria-label="Cara memilih karyawan">
+        {MODES.map(([k, t, sub]) => (
+          <button key={k} type="button" role="radio" aria-checked={mode === k} className={'seg-opt' + (mode === k ? ' on' : '')} onClick={() => setMode(k)}>
+            <strong>{t}</strong><small>{sub}</small>
+          </button>
+        ))}
+      </div>
+      {mode === 'all' && <p className="hint">Semua karyawan aktif boleh absen di sini. Karyawan baru otomatis ikut.</p>}
+      {mode === 'dept' && (
+        <div className="pick-list">
+          {store.db.departments.map((d) => (
+            <label key={d.id} className="pick-row">
+              <input type="checkbox" name="depts" value={d.id} checked={depts.has(d.id)} onChange={() => toggle(depts, setDepts, d.id)} />
+              <span>{d.name}</span><small>{deptCount(d.id)} orang</small>
+            </label>
+          ))}
+        </div>
+      )}
+      {mode === 'pick' && (
+        <>
+          <div className="pick-tools">
+            <input type="search" value={q} onChange={(ev) => setQ(ev.target.value)} placeholder="Cari nama, ID, atau departemen" aria-label="Cari karyawan" />
+            <button type="button" className="btn btn-sm" onClick={() => all(true)}>Pilih {ql ? 'hasil' : 'semua'} ({hits.length})</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => all(false)}>Kosongkan</button>
+          </div>
+          <div className="pick-list">
+            {hits.length ? hits.map((e) => (
+              <label key={e.id} className="pick-row">
+                <input type="checkbox" checked={sel.has(e.id)} onChange={() => toggle(sel, setSel, e.id)} />
+                <span>{e.name}</span><small>{e.nik} · {deptName(e.deptId)}</small>
+              </label>
+            )) : <p className="hint" style={{ padding: 10 }}>Tidak ada karyawan yang cocok.</p>}
+          </div>
+          {[...sel].map((id) => <input key={id} type="hidden" name="empIds" value={id} />)}
+        </>
+      )}
+    </div>
+  );
+}
 
 function LocationForm({ id }) {
   const { close, toast } = useUI();
@@ -67,13 +127,7 @@ function LocationForm({ id }) {
         <button type="button" className="btn btn-sm" onClick={useMine}><Icon n="target" />Gunakan lokasi saya</button>
         <span className="muted small">{gpsMsg || 'Klik peta untuk memindahkan titik.'}</span>
       </div>
-      <div className="field"><span>Karyawan yang diizinkan</span>
-        <div className="checks">
-          {store.db.employees.filter((e) => e.active).map((e) => (
-            <label key={e.id} className="check"><input type="checkbox" name="empIds" value={e.id} defaultChecked={l ? e.locationIds.includes(l.id) : false} /> {e.name}</label>
-          ))}
-        </div>
-      </div>
+      <AccessPicker l={l} />
       <label className="check" style={{ marginBottom: 12 }}><input type="checkbox" name="active" defaultChecked={l ? l.active : true} /> Lokasi aktif</label>
       <FormError msg={error} />
       <div className="form-actions"><button type="button" className="btn" onClick={close}>Batal</button><button className="btn btn-primary">Simpan lokasi</button></div>
@@ -100,7 +154,7 @@ export default function Lokasi() {
                   <td><strong>{l.name}</strong><span className="sub">{l.address}</span></td>
                   <td><a href={`https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.lng}#map=17/${l.lat}/${l.lng}`} target="_blank" rel="noopener noreferrer">{l.lat}, {l.lng}</a></td>
                   <td className="num">{l.radius} m</td>
-                  <td className="num">{db.employees.filter((e) => e.active && e.locationIds.includes(l.id)).length}</td>
+                  <td className="num">{db.employees.filter((e) => e.active && e.locationIds.includes(l.id)).length}<span className="sub">{l.access?.mode === 'all' ? 'Semua karyawan' : l.access?.mode === 'dept' ? l.access.depts.map(deptName).join(', ') : 'Dipilih manual'}</span></td>
                   <td><Badge s={l.active ? 'Aktif' : 'Nonaktif'} /></td>
                   <td><div className="acts">
                     <button className="btn btn-sm" onClick={() => open('Ubah lokasi absensi', <LocationForm id={l.id} />, { wide: true })}>Ubah</button>

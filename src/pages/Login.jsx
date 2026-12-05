@@ -3,6 +3,7 @@ import { store } from '../lib/store.js';
 import * as api from '../lib/api.js';
 import { SHOW_DEMO_ACCOUNTS, SHOW_LANDING } from '../config.js';
 import { FormError, Icon, useSubmit, BrandMark } from '../components/ui.jsx';
+import { deviceInfo } from '../lib/device.js';
 
 const DEMO = [
   ['Karyawan', 'budi@nusantara.co.id', 'budi1234', '111111'],
@@ -69,6 +70,7 @@ function PinBoxes({ value, onChange, onComplete }) {
 
 export default function Login() {
   const S = store.db.settings;
+  const [dev] = useState(() => deviceInfo());
   const formRef = useRef(null);
   const [method, setMethod] = useState('pin');
   const [pin, setPin] = useState('');
@@ -113,6 +115,7 @@ export default function Login() {
           )}
           <FormError msg={error} />
           <button className="btn btn-primary btn-block btn-lg">Masuk</button>
+          <p className="login-device"><Icon n="shield" /><span>Masuk dari <b>{dev.label}</b>. Perangkat dicatat dan dapat dilihat admin untuk mencegah titip akun.</span></p>
         </form>
 
         <div className="login-alt">
